@@ -1,5 +1,7 @@
 # Matter over Thread mit Windows und ioBroker
 
+**Deutsch** · [English](README.en.md)
+
 Dieses kleine Windows-Tool koppelt ein neues Matter-over-Thread-Gerät über Bluetooth LE und übergibt es anschließend per Matter Multi-Admin an ioBroker. Der ioBroker-Server braucht dafür kein Bluetooth. Nach der Übergabe kann der Windows-PC ausgeschaltet werden.
 
 Der Ablauf wurde mit einem **IKEA MYGGSPRAY**, einem **SMLIGHT SLZB-MR1U** mit integriertem OpenThread Border Router und **ioBroker.matter 1.4.1** in einem Proxmox-LXC erprobt. Die veröffentlichte Fassung macht die lokalen Adressen konfigurierbar. Andere Gerätekombinationen sind ungetestet.
