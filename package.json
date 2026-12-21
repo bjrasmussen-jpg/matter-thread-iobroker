@@ -1,0 +1,17 @@
+{
+  "name": "matter-thread-iobroker",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Matter over Thread unter Windows anlernen und per Multi-Admin an ioBroker übergeben",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "node Anlernen.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "matter-server": "1.6.2"
+  }
+}

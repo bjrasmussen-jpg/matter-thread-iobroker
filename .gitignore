@@ -1,0 +1,11 @@
+# Local device and controller state
+config.json
+controller/
+node_modules/
+*.log
+.env*
+*.zip
+*.pem
+*.key
+.DS_Store
+Thumbs.db

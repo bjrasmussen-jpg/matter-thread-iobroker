@@ -1,0 +1,5 @@
+{
+  "otbr": "http://mr1u.local:8080",
+  "admin": "http://iobroker.local:8081",
+  "instance": "matter.0"
+}
