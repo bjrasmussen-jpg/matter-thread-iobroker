@@ -1,18 +1,16 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-echo Matter over Thread - ioBroker
+if exist "runtime\node.exe" set "PATH=%CD%\runtime;%PATH%"
 where node.exe >nul 2>nul || goto missing
 if not exist "node_modules\matter-server\dist\esm\bin.js" goto missing
-if not exist "config.json" (
-  copy /-Y "config.example.json" "config.json" >nul
-  echo Adressen eintragen, speichern und Anlernen.cmd erneut starten.
-  notepad.exe "config.json"
-  exit /b 0
-)
 if /I "%~1"=="--check" goto check
 if /I "%~1"=="--share" goto share
 if /I "%~1"=="--list" goto list
+if /I "%~1"=="--cli" goto cli
+start "Matter" /min node.exe gui.mjs --open
+exit /b
+:cli
 node.exe Anlernen.mjs
 goto end
 :check

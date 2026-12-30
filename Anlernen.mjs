@@ -4,7 +4,18 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { readConfig, parseCode, safe } from './config.mjs';
 process.chdir(fileURLToPath(new URL('.', import.meta.url)));
-const write = console.log;
+import { ioConnect, datasetFor, share } from './handoff.mjs';
+function notify(stage, message, meta = {}) {
+  if (process.send) process.send({ stage, message, ...meta });
+  else
+    console.log(
+      message,
+      meta.brokerId != null ? 'ioBroker Node-ID ' + meta.brokerId : '',
+    );
+}
+const write = (...values) => {
+  if (!process.send) console.log(...values);
+};
 let config;
 import net from 'node:net';
 const serverArgs = [
@@ -20,7 +31,7 @@ const serverArgs = [
   '--disable-dashboard',
   '--dcl-offline',
   '--log-level',
-  'warn',
+  'info',
 ];
 const ask = async () => {
   const rl = createInterface({
@@ -87,6 +98,7 @@ process.on('exit', () => child?.kill());
 process.on('SIGINT', () => process.exit(130));
 async function prepare() {
   let info;
+  notify('start', 'Lokaler Matter-Server startet …');
   {
     await new Promise((ok, fail) => {
       const probe = net.createServer();
@@ -99,8 +111,19 @@ async function prepare() {
     });
     child = spawn(process.execPath, serverArgs, {
       windowsHide: true,
-      stdio: 'ignore',
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
+    let reported = false;
+    for (const stream of [child.stdout, child.stderr])
+      createInterface({ input: stream }).on('line', (line) => {
+        if (!reported && /Executing commissioning step (16|18)\./.test(line)) {
+          reported = true;
+          notify(
+            'thread',
+            'Prüfe die Verbindung über Thread. Gerät beim Border Router lassen …',
+          );
+        }
+      });
     for (let n = 0; n < 180; n++) {
       await delay(600);
       if (child.exitCode !== null)
@@ -111,7 +134,10 @@ async function prepare() {
       } catch {}
     }
   }
-  if (!info) throw Error('Matter-Server antwortet nach 108 Sekunden noch nicht. Bitte erneut starten.');
+  if (!info)
+    throw Error(
+      'Matter-Server antwortet nach 108 Sekunden noch nicht. Bitte erneut starten.',
+    );
   if (!info.bluetooth_enabled) throw Error('Bluetooth nicht bereit');
   const list = await call('start_listening');
   write('Matter-Server bereit. Bluetooth aktiv. Geräte:', list.length);
@@ -127,23 +153,16 @@ async function prepare() {
     if (!list.some((n) => n.node_id === id)) throw Error('Gerät fehlt');
     return id;
   }
-  const r = await fetch(config.otbr + '/node/dataset/active', {
-    headers: { Accept: 'text/plain' },
-    redirect: 'error',
-    signal: AbortSignal.timeout(6000),
-  });
-  const dataset = (await r.text()).trim();
-  if (!r.ok || !/^([a-f0-9]{2}){50,254}$/i.test(dataset))
-    throw Error('MR1U liefert kein gültiges Dataset');
+  const dataset = await datasetFor(config);
   if (process.argv.includes('--check')) {
-    const { w } = await ioConnect();
+    const { w } = await ioConnect(config);
     w.close();
     write('OTBR-Dataset lesbar und ioBroker-Controller aktiv.');
     return;
   }
   await call('set_thread_dataset', { dataset });
   write('Thread-Netz vom MR1U übernommen.');
-  const pre = await ioConnect();
+  const pre = await ioConnect(config);
   pre.w.close();
   write(
     'Für neue Geräte zuerst den Matter-Kopplungsmodus aktivieren. Kurzen Abstand zum MR1U und zum PC halten.',
@@ -152,12 +171,15 @@ async function prepare() {
   if (!input) throw Error('Kein Code');
   const code = parseCode(input);
   write('Suche per Bluetooth. Sensor in der Nähe lassen …');
+  notify('ble', 'Bluetooth-Suche läuft. Die LED am Gerät sollte pulsieren.');
   const device = await call(
     'commission_with_code',
     { code, network_only: false, discovery_timeout_s: 100 },
-    420000,
+    480000,
   );
   const id = device?.node_id ?? device?.nodeId ?? device;
+  if (list.some((n) => n.node_id === id))
+    throw Error('Gerät ist bereits beim Windows-Controller registriert.');
   if (!Number.isSafeInteger(id)) {
     const nodes = await call('get_nodes');
     const fresh = nodes.filter(
@@ -168,112 +190,14 @@ async function prepare() {
   }
   return id;
 }
-async function ioConnect() {
-  const w = new WebSocket(config.admin + '/?sid=' + Date.now());
-  let i = 0;
-  try {
-    const rpc = (name, ...args) =>
-      new Promise((resolve, reject) => {
-        const id = ++i,
-          t = setTimeout(
-            () => reject(Error('ioBroker ' + name + ' Zeitüberschreitung')),
-            15000,
-          );
-        w.onmessage = (e) => {
-          const [type, num, n, a] = JSON.parse(e.data);
-          if (type === 1) {
-            w.send('[2]');
-            return;
-          }
-          if (type !== 3 || num !== id) return;
-          clearTimeout(t);
-          if (name === 'sendTo') resolve(a?.at(-1));
-          else if (a[0]) reject(Error('ioBroker ' + name + ' verweigert'));
-          else resolve(a[1]);
-        };
-        w.send(JSON.stringify([3, id, name, args]));
-      });
-    await new Promise((ok, fail) => {
-      const t = setTimeout(
-        () => fail(Error('ioBroker nicht erreichbar')),
-        7000,
-      );
-      w.onmessage = (e) => {
-        if (JSON.parse(e.data)[2] === '___ready___') {
-          clearTimeout(t);
-          ok();
-        }
-      };
-      w.onerror = () => {
-        clearTimeout(t);
-        fail(Error('Admin nicht erreichbar'));
-      };
-    });
-    const alive = await rpc(
-        'getState',
-        'system.adapter.' + config.instance + '.alive',
-      ),
-      ctrl = await rpc('getObject', config.instance + '.controller');
-    if (!alive?.val || !ctrl?.native?.enabled)
-      throw Error(config.instance + ' Controller inaktiv');
-    return { w, rpc };
-  } catch (err) {
-    w.close();
-    throw err;
-  }
-}
-async function handoff(id) {
-  const node = await call('get_node', { node_id: id });
-  write(
-    'Windows verbunden',
-    node.available,
-    'Modell',
-    node.attributes?.['0/40/3'],
-  );
-  const { w, rpc } = await ioConnect();
-  try {
-    const c = await call(
-      'open_commissioning_window',
-      { node_id: id, timeout: 300 },
-      45000,
-    );
-    if (!c.setup_manual_code) throw Error('Kein Freigabecode');
-    write('Freigabefenster geöffnet. Übergabe an ' + config.instance + ' …');
-    let r = await rpc('sendTo', config.instance, 'controllerCommissionDevice', {
-      manualCode: c.setup_manual_code,
-      pollResponse: true,
-    });
-    const pollingId = r?.result?.pollingId;
-    if (pollingId)
-      for (let k = 0; k < 110; k++) {
-        await delay(1800);
-        r = await rpc(
-          'sendTo',
-          config.instance,
-          'controllerCommissionDeviceStatus',
-          { pollingId },
-        );
-        if (r?.result?.status !== 'inprogress') break;
-      }
-    if (r?.result !== true)
-      throw Error(
-        safe(
-          r?.error ??
-            'Keine Erfolgsbestätigung. Rückgabe: ' + Object.keys(r ?? {}),
-        ),
-      );
-    write('Erfolg: ioBroker hat das Gerät übernommen. Node-ID:', r.nodeId);
-  } finally {
-    w.close();
-  }
-}
 try {
   config = await readConfig();
   const id = await prepare();
   if (id != null) {
     write('Windows-Node', id);
     try {
-      await handoff(id);
+      notify('share', 'Windows hat das Gerät gekoppelt.', { id });
+      await share({ id, call, config, notify });
     } catch (e) {
       write(
         'Für eine erneute Übergabe im Ordner dieses Tools: Anlernen.cmd --share ' +
@@ -283,7 +207,25 @@ try {
     }
   }
 } catch (e) {
-  write('Hinweis:', safe(e.message));
+  const reason = String(e.message);
+  if (process.send) {
+    const message = /operative reconnection|peer has been unreachable/i.test(
+      reason,
+    )
+      ? 'Thread-Verbindung fehlgeschlagen. Gerät näher zum Border Router bringen und Kopplungsmodus erneut aktivieren.'
+      : /operation aborted|channel is closed|not found|discovery timed/i.test(
+            reason,
+          )
+        ? 'Verbindung abgebrochen. Kopplungsmodus und Bluetooth-Reichweite prüfen.'
+        : /window|busy|already open/i.test(reason)
+          ? 'Freigabefenster nicht verfügbar. Gerät aufwecken und nach fünf Minuten fortsetzen.'
+          : /^(ioBroker|Gerät|MR1U|Windows kennt|Matter-Server|Bluetooth|Der lokale|Admin nicht|Codeformat|Kein |Neue Node)/.test(
+                reason,
+              )
+            ? safe(reason)
+            : 'Keine Antwort. Gerät aufwecken und Verbindung prüfen.';
+    notify('error', message);
+  } else write('Hinweis:', safe(reason));
   process.exitCode = 1;
 } finally {
   ws?.close();

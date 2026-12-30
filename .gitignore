@@ -1,7 +1,11 @@
 # Local device and controller state
 config.json
+config.json.tmp
+gui-state.json
+gui-state.json.tmp
 controller/
 node_modules/
+runtime/
 *.log
 .env*
 *.zip

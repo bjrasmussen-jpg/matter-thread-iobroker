@@ -4,7 +4,9 @@
 
 Use Bluetooth LE on a Windows PC to pair a new Matter-over-Thread device, then share it with ioBroker through Matter Multi-Admin. Your ioBroker host can run without Bluetooth, even in a Proxmox LXC container. Once ioBroker has connected, you can turn off the Windows PC.
 
-The pairing workflow was tested with an **IKEA MYGGSPRAY** motion sensor, a **SMLIGHT SLZB-MR1U** running its built-in OpenThread Border Router, and **ioBroker.matter 1.4.1** in a Proxmox LXC container. The published version lets you configure both local addresses. Other hardware combinations are untested. The tool’s prompts are in German.
+The pairing workflow was tested with two **IKEA MYGGSPRAY** motion sensors, a **SMLIGHT SLZB-MR1U** running its built-in OpenThread Border Router, and **ioBroker.matter 1.4.1** in a Proxmox LXC container. The graphical interface was tested with live connection checks and simulated pairing. Other hardware combinations are untested. The tool’s prompts are in German.
+
+![Windows pairing interface](preview.png)
 
 ## Requirements
 
@@ -17,50 +19,47 @@ The pairing workflow was tested with an **IKEA MYGGSPRAY** motion sensor, a **SM
 
 1. [Download the ZIP](https://github.com/bjrasmussen-jpg/matter-thread-iobroker/archive/refs/heads/main.zip) and extract it to a local folder, or clone this repository.
 2. Double-click **Setup.cmd**. This installs the npm packages listed in `package-lock.json` with package installation scripts disabled.
-3. Double-click **Anlernen.cmd**. On the first run, it creates `config.json` from the example and opens it in Notepad.
-4. Enter the two base URLs, including their ports, and the name of your Matter adapter instance. Omit the `/otbr` path and any ioBroker page fragment starting with `#`. Save the file and close Notepad.
+3. Open **Anlernen.cmd**. Under **Einstellungen** (settings), enter the two local addresses once and click **Prüfen und speichern** (test and save). The interface opens in a dedicated Edge window or your default browser.
 
-```json
-{
-  "otbr": "http://mr1u.local:8080",
-  "admin": "http://iobroker.local:8081",
-  "instance": "matter.0"
-}
-```
+| Field | Example | Default for a bare host name or IP |
+| --- | --- | --- |
+| Thread-Router · OTBR | `mr1u.local` | HTTP, port 8080 |
+| ioBroker Admin | `iobroker.local` | HTTP, port 8081 |
+| Matter-Instanz | `matter.0` | Default instance |
 
-Replace the example hostnames with your own. The tool accepts private IPv4 addresses, `localhost`, and names ending in `.local` or `.home.arpa`. On the MR1U, look up the REST API port on the [Thread Border Router page](https://smlight.tech/support/manuals/books/slzb-os/page/thread-border-router). For ioBroker, use the Admin port.
+You can use private IPv4 addresses, localhost, or names under `.local` and `.home.arpa`. For custom ports, use the base URL, such as `http://mr1u.local:8080`. Check the REST port in the [OTBR interface](https://smlight.tech/support/manuals/books/slzb-os/page/thread-border-router). Omit interface paths and fragments such as `/otbr` and `/#tab-instances`.
 
-## Pair a device
+## Pair several sensors in sequence
 
-1. Place the device near the Thread Border Router and within Bluetooth range of the PC.
-2. Run **Anlernen.cmd** again. Wait for `Matter-Code eingeben und Enter drücken.` (Enter the Matter code and press Enter).
-3. Put the device in Matter pairing mode. On a new MYGGSPRAY, briefly press the system button once. The white LED should pulse.
-4. Type the printed Matter setup code and press Enter. Hyphens are optional. You can also paste the decoded QR text starting with `MT:`. The tool has no camera scanner.
-5. Wait for `Erfolg` (success) and the ioBroker node ID. In ioBroker, open **Objects → matter.0 → controller** and check the connection and device states. If you configured another instance, use that instance instead of `matter.0`.
+1. Place one new sensor close to both the Windows PC and the Thread router. On a new MYGGSPRAY, briefly press the system button. The white LED should pulse.
+2. In **Anlernen.cmd**, enter the printed **Matter code** and press **Enter**. Hyphens are optional. You can also paste decoded QR text starting with `MT:`. There is no camera scanner.
+3. Watch the progress indicator. The app displays the ioBroker object path and reports an online connection only after confirmation by ioBroker. Repeat for the next sensor.
 
-After the initial pairing, the local [Matter.js server](https://github.com/matter-js/matterjs-server) opens a five-minute sharing window. The tool sends the newly generated pairing code to the configured ioBroker adapter and then stops the local server. Windows remains paired as a second controller.
+The local [Matter.js server](https://github.com/matter-js/matterjs-server) pairs over Bluetooth and provides the Thread network credentials. The app checks the device's IPv6 address in ioBroker to distinguish sensors of the same model. It opens a commissioning window and shares a new device directly over IPv6. If the required address or metadata is unavailable, the app uses Matter discovery with the sharing code. Windows remains a second controller.
 
-## Check the connection and troubleshoot
+## Troubleshooting
 
-Open PowerShell in the extracted folder to run these commands.
+- **Interrupted sharing** – If Windows has paired the sensor, select **An ioBroker übergeben** to finish sharing. Wait for the countdown if the previous window is still open. **Später fortsetzen** lets you pair another sensor first. You can resume without entering the original code again.
+- **Bluetooth works but the Thread connection fails** – Move the device closer to the router. Verify that both Windows and ioBroker have an IPv6 route to the Thread network.
+- **Online status pending** – In **Objects → matter.0 → controller**, check the displayed node ID and its `info.connection` state. Windows and ioBroker assign independent IDs.
+- **Device already paired to another hub** – Use that hub to generate a new sharing code and enter it directly in the ioBroker Matter controller.
 
-| Command | What it does |
+## Optional command line
+
+After configuring the app, run these commands from PowerShell in its folder.
+
+| Command | Purpose |
 | --- | --- |
-| `.\Anlernen.cmd --check` | Checks server startup, BLE configuration, access to the Thread dataset, and the ioBroker controller without pairing a device. |
-| `.\Anlernen.cmd --list` | Lists devices known to the Windows controller and their Windows node IDs. |
-| `.\Anlernen.cmd --share 3` | Retries sharing Windows node 3 with ioBroker. Replace 3 with the ID from `--list`. |
+| `.\Anlernen.cmd --cli` | Pair interactively in the terminal |
+| `.\Anlernen.cmd --check` | Check Matter server startup, BLE configuration, the Thread dataset and ioBroker |
+| `.\Anlernen.cmd --list` | List local devices and Windows node IDs |
+| `.\Anlernen.cmd --share 3` | Share Windows node 3 with ioBroker. Substitute your Windows node ID. |
 
-**Bluetooth works but the Thread connection fails.** Move the device closer to the border router. Check that Windows and the ioBroker host both receive the IPv6 route advertised by the border router. Bluetooth signal strength tells you little about Thread coverage.
+## Local data
 
-**Sharing was interrupted.** Check whether the device already appears in ioBroker. If it only appears in the Windows list, wait for the previous five-minute sharing window to expire, then retry with `--share`. Windows and ioBroker assign their own node IDs.
+Use this tool only on a trusted network. The default connections to OTBR and ioBroker are unencrypted. The Thread dataset contains the network key. The temporary Matter server and the interface listen on `127.0.0.1` only (ports 15580 and 15581). The web server exits about two minutes after you close the window if no job is running.
 
-**The device is already paired with another controller.** Generate a new sharing code on that controller and enter it directly in the ioBroker Matter controller.
-
-## Protect your data
-
-Use this tool on a trusted local network. The example uses unencrypted HTTP and WebSocket connections. The Thread dataset contains your network key. The temporary server listens for control connections on `127.0.0.1:15580`.
-
-Keep `controller/`, your own `config.json`, and pairing codes private. Exclude them from commits, screenshots, and issue reports. The setup code is visible in the terminal as you enter it. The tool stores controller data locally so you can share devices again later.
+Keep `controller/`, `config.json`, `gui-state.json` and pairing codes private. Back up these files and the controller directory before updating and preserve them during upgrades. The interface stores pending transfers and the last 20 successful mappings without pairing codes. The code is visible during entry.
 
 ## Development
 
@@ -70,4 +69,4 @@ npm.cmd test
 node Anlernen.mjs --check
 ```
 
-The automated tests cover configuration validation, setup code formats, and redaction of sensitive values. The connection check requires a local `config.json`. This is an independent community project.
+Tests cover configuration, code formatting, redaction, IPv6 handoff, duplicate detection and timeouts. The connection check requires a local `config.json`. This is an independent project.
